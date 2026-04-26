@@ -66,6 +66,18 @@ pub struct StatusArgs {
     pub connection_id: String,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct BmcDeployArgs {
+    pub connection_id: String,
+    /// Absolute path to the local file to deploy (e.g. C:\builds\image.bin)
+    pub file_path: String,
+    /// IP address of this machine that the BMC will TFTP from
+    pub server_ip: String,
+    /// How long to wait for the BMC "done" confirmation (default: 30000 ms)
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
+}
+
 // 工具响应类型
 #[derive(Debug, Serialize)]
 pub struct PortsResponse {

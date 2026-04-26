@@ -135,6 +135,17 @@ impl DataConverter {
             .collect()
     }
 
+    /// Strip ANSI escape sequences from a string
+    pub fn strip_ansi(s: &str) -> String {
+        use std::sync::OnceLock;
+        use regex::Regex;
+        static RE: OnceLock<Regex> = OnceLock::new();
+        let re = RE.get_or_init(|| {
+            Regex::new(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])").unwrap()
+        });
+        re.replace_all(s, "").into_owned()
+    }
+
     /// Unescape string with special characters
     pub fn unescape_string(data: &str) -> Result<String> {
         let mut result = String::new();
@@ -490,6 +501,14 @@ mod tests {
         assert_eq!(sum_checksum, 244); // 'H' + 'e' + 'l' + 'l' + 'o' = 72 + 101 + 108 + 108 + 111 = 500 % 256 = 244
         assert_ne!(xor_checksum, 0);
         assert_ne!(crc8_checksum, 0);
+    }
+
+    #[test]
+    fn test_strip_ansi() {
+        assert_eq!(DataConverter::strip_ansi("\x1B[0;32mHello\x1B[0m World"), "Hello World");
+        assert_eq!(DataConverter::strip_ansi("\x1B[2J\x1B[H"), "");
+        assert_eq!(DataConverter::strip_ansi("no escapes"), "no escapes");
+        assert_eq!(DataConverter::strip_ansi("\x1BcReset"), "Reset");
     }
 
     #[test]

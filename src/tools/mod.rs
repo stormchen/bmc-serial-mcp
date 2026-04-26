@@ -14,6 +14,7 @@
 // Current implementation using rust-sdk standards
 pub mod serial_handler;
 pub mod types;
+pub mod bmc_deploy;
 
 #[cfg(test)]
 mod tests;

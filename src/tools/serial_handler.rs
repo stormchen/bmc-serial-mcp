@@ -16,7 +16,9 @@ use tracing::{debug, error, info};
 
 use crate::serial::{PortInfo, ConnectionManager};
 use crate::config::Config;
+use crate::utils::DataConverter;
 use super::types::*;
+use super::bmc_deploy;
 
 /// Serial tool handler using rust-sdk standard patterns
 #[derive(Clone)]
@@ -224,6 +226,81 @@ impl SerialHandler {
             }
         }
     }
+    #[tool(description = "Copy a local build file to the TFTP server root (C:\\Program Files\\Tftpd64), then send 'tftp -g -r <file> <ip>' to the BMC via the open serial console and wait for the download to complete")]
+    async fn bmc_tftp_deploy(
+        &self,
+        Parameters(args): Parameters<BmcDeployArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        // Step 1: copy file into TFTP root
+        let filename = bmc_deploy::copy_to_tftp(&args.file_path)
+            .map_err(|e| McpError::internal_error(e, None))?;
+
+        info!("Copied '{}' to TFTP root as '{}'", args.file_path, filename);
+
+        // Step 2: get the serial connection
+        let connection = self
+            .connection_manager
+            .get(&args.connection_id)
+            .await
+            .map_err(|e| {
+                McpError::internal_error(
+                    format!("Connection '{}' not found: {}", args.connection_id, e),
+                    None,
+                )
+            })?;
+
+        // Step 3: send tftp command
+        let cmd = bmc_deploy::build_tftp_cmd(&filename, &args.server_ip);
+        connection
+            .write(cmd.as_bytes())
+            .await
+            .map_err(|e| McpError::internal_error(format!("Failed to send tftp command: {}", e), None))?;
+
+        info!("Sent TFTP command: {}", cmd.trim());
+
+        // Step 4: monitor console output until "done" or timeout
+        let timeout_ms = args.timeout_ms.unwrap_or(30_000);
+        let deadline =
+            std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
+        let mut output = String::new();
+        let mut buf = vec![0u8; 512];
+
+        loop {
+            let now = std::time::Instant::now();
+            if now >= deadline {
+                return Ok(CallToolResult::success(vec![Content::text(format!(
+                    "TFTP deploy timed out after {}ms\nFile: {}\nServer: {}\nOutput:\n{}",
+                    timeout_ms, filename, args.server_ip, output
+                ))]));
+            }
+
+            let remaining_ms = deadline
+                .saturating_duration_since(now)
+                .as_millis()
+                .min(500) as u64;
+
+            match connection.read(&mut buf, Some(remaining_ms)).await {
+                Ok(n) if n > 0 => {
+                    let chunk = String::from_utf8_lossy(&buf[..n]);
+                    output.push_str(&DataConverter::strip_ansi(&chunk));
+                    if output.to_lowercase().contains("done") {
+                        return Ok(CallToolResult::success(vec![Content::text(format!(
+                            "TFTP deploy succeeded\nFile: {} → {}\nServer: {}\nOutput:\n{}",
+                            args.file_path, filename, args.server_ip, output
+                        ))]));
+                    }
+                }
+                Ok(_) => {}
+                Err(crate::serial::LocalSerialError::ReadTimeout) => {}
+                Err(e) => {
+                    return Err(McpError::internal_error(
+                        format!("Serial read error during deploy: {}", e),
+                        None,
+                    ))
+                }
+            }
+        }
+    }
 }
 
 #[tool_handler]
@@ -281,6 +358,7 @@ fn encode_data(data: &[u8], encoding: &str) -> Result<String, String> {
         "utf8" | "utf-8" => {
             String::from_utf8(data.to_vec())
                 .map_err(|e| format!("Invalid UTF-8: {}", e))
+                .map(|s| DataConverter::strip_ansi(&s))
         }
         "hex" => {
             Ok(data.iter()
