@@ -57,14 +57,27 @@ cd serial-mcp-server
 cargo build --release
 ```
 
-### MCP 客戶端設定
+### 一鍵建置與注冊（Windows）
 
-**Claude Desktop / Claude Code（Windows）:**
+專案提供 PowerShell 腳本，自動完成建置與 Claude Code 設定：
+
+```powershell
+# 建置 release binary 並自動寫入 ~/.claude/settings.json
+.\setup.ps1
+```
+
+腳本完成後重啟 Claude Code，即可直接使用所有工具，無需手動編輯設定檔。
+
+### 手動 MCP 客戶端設定
+
+若需手動設定，將以下內容加入 `~/.claude/settings.json`：
+
+**Windows:**
 ```json
 {
   "mcpServers": {
-    "serial": {
-      "command": "C:\\path\\to\\serial-mcp-server\\target\\release\\serial-mcp-server.exe",
+    "serial-bmc": {
+      "command": "C:\\Git source\\serial-mcp-server\\target\\release\\serial-mcp-server.exe",
       "args": [],
       "env": {
         "RUST_LOG": "info"
@@ -78,7 +91,7 @@ cargo build --release
 ```json
 {
   "mcpServers": {
-    "serial": {
+    "serial-bmc": {
       "command": "/path/to/serial-mcp-server/target/release/serial-mcp-server",
       "args": [],
       "env": {
@@ -205,6 +218,40 @@ BMC Console（尤其是 IPMI SOL）輸出大量 ANSI 轉義字元，例如：
 - **非同步架構**: Tokio 執行時，支援並行連線
 - **零額外延遲**: ANSI 過濾在記憶體中完成，不影響串口吞吐
 - **可配置逾時**: 所有讀寫操作均支援毫秒級逾時設定
+
+## 🧪 測試
+
+### 不需硬體的單元測試
+
+```powershell
+.\test.ps1
+```
+
+或直接執行：
+
+```powershell
+cargo test
+```
+
+| 測試項目 | 驗證內容 |
+|---------|---------|
+| `test_strip_ansi` | ANSI 顏色碼、清屏、ESC reset 是否正確剝除 |
+| `test_data_converter_encode_decode` | hex / base64 / text 編解碼正確性 |
+| `test_validator` | baud rate、data bits、parity 驗證邏輯 |
+| `test_buffer_utils` | buffer 分割與 checksum 計算 |
+| `test_escape_unescape` | 特殊字元轉義對稱性 |
+
+### 接上硬體後的整合測試
+
+前置條件：BMC 透過 USB-to-TTL 連接、Tftpd64 已啟動。
+
+| 步驟 | 對 Claude 說 | 驗證點 |
+|------|------------|--------|
+| 1 | 列出所有串口 | 找到 BMC 的 COM 埠 |
+| 2 | 開啟 COM? 115200 baud | 取得 connection_id |
+| 3 | 讀取串口輸出 2 秒 | 回傳文字中**不含** `\x1B[` |
+| 4 | 部署 `C:\builds\test.bin`，server_ip 填本機 IP | 看到 `TFTP deploy succeeded` |
+| 5 | 關閉連線 | 確認釋放 |
 
 ## 🙏 致謝
 
